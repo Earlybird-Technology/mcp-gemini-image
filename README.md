@@ -12,23 +12,32 @@ An MCP (Model Context Protocol) server that provides image generation capabiliti
 
 ## Installation
 
-```bash
-npm install
-```
-
-## Configuration
-
-### Setting up the API Key
+### Prerequisites
 
 You'll need a Google Gemini API key. Get one from [Google AI Studio](https://aistudio.google.com/app/apikey).
 
-Set the environment variable:
+### Option 1: Install with Claude Code (Recommended)
 
+1. Clone or download this repository to your local machine
+
+2. Add the MCP server using the Claude CLI:
+
+**macOS/Linux:**
 ```bash
-export GEMINI_API_KEY="your-api-key-here"
+claude mcp add mcp-gemini-image --env GEMINI_API_KEY=your-api-key-here \
+  -- node /absolute/path/to/mcp-gemini-image/index.js
 ```
 
-### Adding to Claude Desktop
+**Windows:**
+```bash
+claude mcp add mcp-gemini-image --env GEMINI_API_KEY=your-api-key-here -- cmd /c node C:\absolute\path\to\mcp-gemini-image\index.js
+```
+
+3. Restart Claude Code to load the server
+
+**Note:** The `--` separator is required to separate Claude CLI flags from the server command.
+
+### Option 2: Manual Configuration
 
 Add this configuration to your Claude Desktop config file:
 
@@ -49,8 +58,56 @@ Add this configuration to your Claude Desktop config file:
 }
 ```
 
-Or if installed globally via npm:
+### Option 3: Install with Gemini Code Assist
 
+1. Clone or download this repository to your local machine
+
+2. Open your Gemini settings file:
+   - **VS Code**: `~/.gemini/settings.json`
+   - **IntelliJ**: Create `mcp.json` in your IDE's configuration directory
+
+3. Add the server configuration:
+
+```json
+{
+  "mcpServers": {
+    "mcp-gemini-image": {
+      "command": "node",
+      "args": ["/absolute/path/to/mcp-gemini-image/index.js"],
+      "env": {
+        "GEMINI_API_KEY": "your-api-key-here"
+      }
+    }
+  }
+}
+```
+
+4. Restart your IDE to load the MCP server
+
+### Option 4: Install with OpenAI Codex
+
+1. Clone or download this repository to your local machine
+
+2. Open your Codex config file: `~/.codex/config.toml`
+
+3. Add the server configuration:
+
+```toml
+[mcp_servers.mcp-gemini-image]
+command = "node"
+args = ["/absolute/path/to/mcp-gemini-image/index.js"]
+env = { "GEMINI_API_KEY" = "your-api-key-here" }
+```
+
+4. Restart Codex to load the MCP server
+
+### Option 5: Install from NPM (if published)
+
+```bash
+npm install -g mcp-gemini-image
+```
+
+Then configure in your MCP client:
 ```json
 {
   "mcpServers": {

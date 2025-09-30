@@ -23,6 +23,53 @@ const IMAGES_DIR = join(__dirname, "generated_images");
 const generatedImages = new Map(); // Store metadata: URI -> { path, mimeType, prompt, timestamp }
 const EIGHT_HOURS_MS = 8 * 60 * 60 * 1000;
 
+// Security constants
+const ALLOWED_EXTENSIONS = ['png', 'jpeg', 'jpg', 'webp', 'gif'];
+const MAX_FILE_SIZE_MB = 10;
+const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+const MAX_PROMPT_LENGTH = 10000;
+const MAX_BASE64_SIZE = 20 * 1024 * 1024; // 20MB for input images
+
+// Rate limiting
+const rateLimitMap = new Map(); // clientId -> { count, resetTime }
+const RATE_LIMIT_WINDOW_MS = 60 * 1000; // 1 minute
+const RATE_LIMIT_MAX_REQUESTS = 10;
+
+// Security helper functions
+function isPathSafe(filepath) {
+  const resolvedPath = join(filepath);
+  return resolvedPath.startsWith(IMAGES_DIR);
+}
+
+function isValidExtension(extension) {
+  return ALLOWED_EXTENSIONS.includes(extension.toLowerCase());
+}
+
+function isValidFilename(filename) {
+  // Only allow alphanumeric, underscore, hyphen, and dot
+  return /^[a-zA-Z0-9_-]+\.[a-zA-Z0-9]+$/.test(filename);
+}
+
+function checkRateLimit(clientId = 'default') {
+  const now = Date.now();
+  const clientData = rateLimitMap.get(clientId);
+
+  if (!clientData || now > clientData.resetTime) {
+    rateLimitMap.set(clientId, {
+      count: 1,
+      resetTime: now + RATE_LIMIT_WINDOW_MS
+    });
+    return true;
+  }
+
+  if (clientData.count >= RATE_LIMIT_MAX_REQUESTS) {
+    return false;
+  }
+
+  clientData.count++;
+  return true;
+}
+
 const server = new Server(
   {
     name: "gemini-image-generator",
@@ -98,6 +145,11 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
     throw new Error(`Resource not found: ${uri}`);
   }
 
+  // Security: Validate path is within IMAGES_DIR to prevent path traversal
+  if (!isPathSafe(metadata.path)) {
+    throw new Error(`Invalid file path: ${metadata.path}`);
+  }
+
   const imageBuffer = await readFile(metadata.path);
   const base64Data = imageBuffer.toString('base64');
 
@@ -116,8 +168,33 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   if (request.params.name === "generate_image") {
     const { prompt, input_image, input_image_mime_type = "image/png" } = request.params.arguments;
 
+    // Rate limiting check
+    if (!checkRateLimit()) {
+      throw new Error(`Rate limit exceeded. Maximum ${RATE_LIMIT_MAX_REQUESTS} requests per ${RATE_LIMIT_WINDOW_MS / 1000} seconds.`);
+    }
+
     if (!API_KEY) {
       throw new Error("GEMINI_API_KEY environment variable is required");
+    }
+
+    // Input validation
+    if (!prompt || typeof prompt !== 'string') {
+      throw new Error("Prompt is required and must be a string");
+    }
+
+    if (prompt.length > MAX_PROMPT_LENGTH) {
+      throw new Error(`Prompt exceeds maximum length of ${MAX_PROMPT_LENGTH} characters`);
+    }
+
+    if (input_image) {
+      if (typeof input_image !== 'string') {
+        throw new Error("Input image must be a base64 string");
+      }
+
+      // Rough base64 size check (actual decoded size would be ~75% of this)
+      if (input_image.length > MAX_BASE64_SIZE) {
+        throw new Error(`Input image exceeds maximum size of ${MAX_BASE64_SIZE / (1024 * 1024)}MB`);
+      }
     }
 
     const parts = [{ text: prompt }];
@@ -158,9 +235,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       // Parse JSON response
       const data = await response.json();
 
-      // Debug logging
-      console.error("API Response:", JSON.stringify(data, null, 2));
-
       if (!data.candidates || data.candidates.length === 0) {
         throw new Error("No image generated");
       }
@@ -171,7 +245,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       );
 
       if (!imagePart) {
-        throw new Error(`No image data in response. Response: ${JSON.stringify(data)}`);
+        throw new Error("No image data in response");
+      }
+
+      // Security: Validate MIME type and extension
+      const mimeType = imagePart.inlineData.mimeType;
+      const extension = mimeType.split('/')[1];
+
+      if (!extension || !isValidExtension(extension)) {
+        throw new Error(`Invalid or unsupported image type: ${mimeType}`);
       }
 
       // Save image to disk
@@ -180,13 +262,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       const timestamp = Date.now();
-      const extension = imagePart.inlineData.mimeType.split('/')[1];
       const filename = `image_${timestamp}.${extension}`;
       const filepath = join(IMAGES_DIR, filename);
       const imageUri = `gemini-image:///${filename}`;
 
       // Write the base64 data to file as binary
       const imageBuffer = Buffer.from(imagePart.inlineData.data, 'base64');
+
+      // Security: Check file size before writing
+      if (imageBuffer.length > MAX_FILE_SIZE_BYTES) {
+        throw new Error(`Generated image exceeds maximum size of ${MAX_FILE_SIZE_MB}MB`);
+      }
+
       await writeFile(filepath, imageBuffer);
 
       // Store metadata
@@ -248,7 +335,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const maxAgeMs = max_age_hours ? max_age_hours * 60 * 60 * 1000 : null;
 
       for (const file of files) {
+        // Security: Validate filename format to prevent path traversal
+        if (!isValidFilename(file)) {
+          console.error(`Skipping invalid filename: ${file}`);
+          continue;
+        }
+
         const filepath = join(IMAGES_DIR, file);
+
+        // Security: Double-check path is safe
+        if (!isPathSafe(filepath)) {
+          console.error(`Skipping unsafe path: ${filepath}`);
+          continue;
+        }
+
         const fileStat = await stat(filepath);
 
         if (fileStat.isFile()) {
@@ -307,7 +407,20 @@ async function cleanupOldImages() {
     let deletedCount = 0;
 
     for (const file of files) {
+      // Security: Validate filename format
+      if (!isValidFilename(file)) {
+        console.error(`Skipping invalid filename during startup: ${file}`);
+        continue;
+      }
+
       const filepath = join(IMAGES_DIR, file);
+
+      // Security: Validate path is safe
+      if (!isPathSafe(filepath)) {
+        console.error(`Skipping unsafe path during startup: ${filepath}`);
+        continue;
+      }
+
       const fileStat = await stat(filepath);
 
       if (fileStat.isFile()) {

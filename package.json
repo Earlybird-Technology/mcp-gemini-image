@@ -1,11 +1,11 @@
 {
-  "name": "gemini-image-generator-mcp",
+  "name": "mcp-gemini-image",
   "version": "1.0.0",
   "description": "MCP server for generating images with Gemini",
   "type": "module",
   "main": "index.js",
   "bin": {
-    "gemini-image-generator": "./index.js"
+    "mcp-gemini-image": "./index.js"
   },
   "scripts": {
     "start": "node index.js"

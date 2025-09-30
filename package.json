@@ -1,0 +1,21 @@
+{
+  "name": "gemini-image-generator-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for generating images with Gemini",
+  "type": "module",
+  "main": "index.js",
+  "bin": {
+    "gemini-image-generator": "./index.js"
+  },
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.4"
+  },
+  "keywords": [
+    "mcp",
+    "gemini",
+    "image-generation"
+  ]
+}
